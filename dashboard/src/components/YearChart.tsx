@@ -96,7 +96,7 @@ export function YearChart({ data, modes, caption, height = 300, yearHref }: { da
       <div className="chart-tools">
         {modes.length > 1 && <Choice label="Measure" value={mode.id} onChange={setModeId} options={modes.map(m => ({ value: m.id, label: m.label }))} />}
         {data.length > RECENT + 10 && <Choice label="Years" value={range} onChange={setRange} options={[{ value: 'all', label: 'All years' }, { value: 'recent', label: `Last ${RECENT}` }]} />}
-        <button type="button" className="plain chart-table-toggle" aria-pressed={table} onClick={() => setTable(!table)}>{table ? 'Show chart' : 'Show table'}</button>
+        <button type="button" className="plain chart-table-toggle" onClick={() => setTable(!table)}>{table ? 'Show chart' : 'Show table'}</button>
       </div>
       {series.length > 1 && <Legend series={series} />}
       {table ? (
