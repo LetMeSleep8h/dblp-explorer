@@ -80,7 +80,7 @@ function PapersPerYear() {
       <details>
         <summary>All seven DBLP record types</summary>
         <DataTable rows={types} rowKey={t => t.type ?? ''} caption="Papers per record type" columns={[
-          { key: 'type', label: 'Type', render: t => <>{recordLabel(t.type)} <code>{t.type}</code></>, value: t => t.type },
+          { key: 'type', label: 'Type', render: t => <>{recordLabel(t.type)} <code>{t.type}</code></>, value: t => recordLabel(t.type) },
           { key: 'count', label: 'Records', render: t => full(t.count), value: t => t.count, numeric: true },
           { key: 'share', label: 'Share', render: t => { const share = t.count / all * 100; return share < .1 ? 'under 0.1%' : `${share.toFixed(1)}%` }, numeric: true },
         ]} />
