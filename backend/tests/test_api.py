@@ -612,6 +612,22 @@ class IntelligenceAPI(TestCase):
                 self.assertEqual(answer['sources'][0]['href'], '/venues/2')
                 self.assertEqual(answer['calculations'][0]['result']['publication_count'], count)
 
+    def test_per_year_publish_questions_match_named_trends(self):
+        for name in ('New Researcher', 'Test Journal'):
+            expected = self.ask(f'Papers per year for {name}')
+            self.assertEqual(expected['status'], 'answered', expected)
+            for question in (f'How many papers did {name} publish per year?',
+                             f'How many papers per year did {name} publish?'):
+                with self.subTest(question=question):
+                    answer = self.ask(question)
+                    self.assertEqual(answer['status'], 'answered', answer)
+                    self.assertEqual(answer['answer'], expected['answer'])
+                    self.assertEqual(answer['sources'], expected['sources'])
+
+        count = self.ask('How many papers did Test Journal publish in 2000?')
+        self.assertEqual(count['status'], 'answered', count)
+        self.assertEqual(count['calculations'][0]['result']['publication_count'], 1)
+
     def test_assistant_trend_is_about_the_named_venue_or_author(self):
         everything = self.ask('Papers per year')
         self.assertEqual(everything['status'], 'answered')

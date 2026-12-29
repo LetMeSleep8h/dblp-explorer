@@ -587,9 +587,17 @@ def _execute_query_uncached(req: AssistantQueryRequest):
         if general and re.search(r'\b(?:top|rank(?:ing|ed)?|most (?:prolific|productive))\b.*\b(?:authors?|researchers?)\b|\b(?:(?:authors?|researchers?)\b.*|who\s+(?:has|have)\s+(?:the\s+)?)\bmost\s+(?:papers|publications)', lower):
             return _ranking_answer('author', q, year_from, year_to)
 
-        if re.search(r'\b(?:publication|publishing|paper)\s+trend|\bpublications?\s+per\s+year|\bpapers?\s+per\s+year', lower):
+        # A named trend can put "per year" on either side of the subject.
+        trend_subject = re.fullmatch(
+            r'how many (?:papers|publications) did (.+?) publish per year' + _YEAR_PHRASE + r'[?!.]*', q, re.I)
+        if not trend_subject:
+            trend_subject = re.fullmatch(
+                r'how many (?:papers|publications) per year did (.+?) publish' + _YEAR_PHRASE + r'[?!.]*', q, re.I)
+        if trend_subject or re.search(r'\b(?:publication|publishing|paper)\s+trend|\bpublications?\s+per\s+year|\bpapers?\s+per\s+year', lower):
             subject = None
-            subject_match = re.search(r'\b(?:trend|per\s+year)s?\s+(?:for|of|in|at|by)\s+(?!(?:19|20)\d{2}\b)(.+?)' + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
+            subject_match = trend_subject or re.search(
+                r'\b(?:trend|per\s+year)s?\s+(?:for|of|in|at|by)\s+(?!(?:19|20)\d{2}\b)(.+?)'
+                + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
             if subject_match and _has_other_condition(subject_match.group(1)):
                 name = subject_match.group(1).strip().strip('“”"\'')
                 kind = 'venue' if _resolve_entity('venue', name) else 'author'
