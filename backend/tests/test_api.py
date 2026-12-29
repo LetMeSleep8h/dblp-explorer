@@ -684,6 +684,20 @@ class IntelligenceAPI(TestCase):
                 self.assertEqual(filters['year_to_inclusive'], 2029)
         self.assertNotEqual(self.ask('Top venues in the 2021s')['status'], 'answered')
 
+    def test_all_author_ranking_deduplicates_before_limiting(self):
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.execute("INSERT INTO authors VALUES (6, NULL)")
+            db.execute("INSERT INTO publication_authors SELECT publication_id, 6 FROM publications")
+            db.execute("INSERT INTO publication_authors VALUES (4, 3), (9, 3)")
+
+        rows = tools.author_ranking(limit=3).row['authors']
+        self.assertEqual([(a['author_id'], a['name'], a['publication_count']) for a in rows],
+                         [(1, 'Same Name', 5), (3, 'New Researcher', 5), (2, 'Same Name', 2)])
+        self.assertEqual(tools.author_ranking(year_from=2000, year_to=2000).row['authors'],
+                         [{'author_id': 1, 'name': 'Same Name', 'publication_count': 1}])
+        venue = tools.author_ranking(venue_id=2).row['authors']
+        self.assertEqual([(a['author_id'], a['publication_count']) for a in venue], [(3, 4), (4, 1)])
+
     def test_assistant_ranking_limits_and_years(self):
         for question, limit in (
             ('Top 1 venue', 1), ('Top 5 venues', 5), ('Which 1 venue published the most papers?', 1),

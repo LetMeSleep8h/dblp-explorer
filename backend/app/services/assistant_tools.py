@@ -300,12 +300,14 @@ def author_ranking(limit: int = 10, year_from: int | None = None,
             query_params: tuple[Any, ...] = (limit,)
             filters['calculation_source'] = 'verified repaired-candidate author_stats; distinct publication IDs'
         else:
-            # Avoid joining all 8.7M publication rows for the unfiltered ranking.
+            # Aggregate narrow IDs first so names are joined once per author.
             ranking_sql = (
-                'SELECT a.author_id, a.name, count(DISTINCT pa.publication_id) AS publication_count '
-                'FROM authors a JOIN publication_authors pa ON pa.author_id=a.author_id '
-                'WHERE a.name IS NOT NULL GROUP BY a.author_id, a.name '
-                'ORDER BY publication_count DESC, a.author_id LIMIT ?')
+                'WITH counts AS ('
+                'SELECT author_id, count(DISTINCT publication_id) AS publication_count '
+                'FROM publication_authors GROUP BY author_id) '
+                'SELECT a.author_id, a.name, c.publication_count FROM counts c '
+                'JOIN authors a ON a.author_id=c.author_id WHERE a.name IS NOT NULL '
+                'ORDER BY c.publication_count DESC, a.author_id LIMIT ?')
             query_params = (limit,)
     else:
         ranking_sql = (
