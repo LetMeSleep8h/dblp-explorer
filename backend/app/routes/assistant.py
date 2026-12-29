@@ -18,7 +18,7 @@ from ..schemas.models import AssistantCalculation, AssistantSource
 from ..services.local_query_interpreter import (
     INTERPRETER_VERSION, interpret_question,
 )
-from ..services.year_filters import DECADE_PHRASE, parse_year_filter, strip_year_filter
+from ..services.year_filters import DASHED_YEAR_RANGE, DECADE_PHRASE, parse_year_filter, strip_year_filter
 from ..services.assistant_query_planner import (
     PLANNER_VERSION, generate_grounded_answer, interpret_database_question,
 )
@@ -129,7 +129,7 @@ def _year_bounds(question: str) -> tuple[int | None, int | None]:
     return year_filter.get('year_from'), year_filter.get('year_to')
 
 
-_YEAR_FILTER = (rf'(?:{DECADE_PHRASE}|'
+_YEAR_FILTER = (rf'(?:{DECADE_PHRASE}|{DASHED_YEAR_RANGE}|'
                 r'(?:(?:from|between)\s+(?:19|20)\d{2}\s+(?:to|and|through)|in|during|since|before|after)'
                 r'\s+(?:19|20)\d{2})')
 _YEAR_PHRASE = rf'(?:\s+{_YEAR_FILTER})?'

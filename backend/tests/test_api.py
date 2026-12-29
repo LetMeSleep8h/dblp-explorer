@@ -624,6 +624,17 @@ class IntelligenceAPI(TestCase):
                 self.assertEqual([s['kind'] for s in answer['sources']], [kind])
         self.assertEqual(self.ask('Papers per year in Atlantis')['status'], 'not_found')
 
+    def test_dashed_year_ranges_match_explicit_ranges(self):
+        for question in ('How many papers in Test Journal', 'Top venues'):
+            expected = self.ask(question + ' from 2000 to 2005?')
+            self.assertEqual(expected['status'], 'answered', expected)
+            for period in ('from 2000-2005', '2000-2005', 'from 2000–2005', '2000 – 2005'):
+                with self.subTest(question=question, period=period):
+                    answer = self.ask(f'{question} {period}?')
+                    self.assertEqual(answer['status'], 'answered', answer)
+                    self.assertEqual(answer['calculations'], expected['calculations'])
+                    self.assertEqual(answer['answer'], expected['answer'])
+
     def test_decades_match_inclusive_year_ranges(self):
         for question in ('How many papers were published', 'How many papers did New Researcher publish',
                          'Top venues'):
