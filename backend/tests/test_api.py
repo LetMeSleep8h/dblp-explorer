@@ -612,6 +612,44 @@ class IntelligenceAPI(TestCase):
                 self.assertEqual(answer['sources'][0]['href'], '/venues/2')
                 self.assertEqual(answer['calculations'][0]['result']['publication_count'], count)
 
+    def test_annual_counts_with_passive_and_present_tense_questions(self):
+        for question, reference in (
+            ('How many papers were published per year', 'Papers per year'),
+            ('How many papers does Test Journal publish per year', 'Papers per year for Test Journal'),
+        ):
+            for period in ('', ' since 2000'):
+                with self.subTest(question=question, period=period):
+                    expected = self.ask(reference + period + '?')
+                    answer = self.ask(question + period + '?')
+                    self.assertEqual(answer['status'], 'answered', answer)
+                    self.assertEqual(answer['answer'], expected['answer'])
+                    self.assertEqual(answer['calculations'], expected['calculations'])
+
+    def test_each_year_questions_match_per_year_trends(self):
+        cases = (
+            ('Papers each year', 'Papers per year'),
+            ('How many papers are published each year', 'Papers per year'),
+            ('How many papers were published each year', 'Papers per year'),
+            ('Publications each year for Test Journal', 'Papers per year for Test Journal'),
+            ('Papers each year by New Researcher', 'Papers per year by New Researcher'),
+            ('How many papers does Test Journal publish each year', 'Papers per year for Test Journal'),
+            ('How many papers did New Researcher publish each year', 'Papers per year for New Researcher'),
+            ('How many papers each year did New Researcher publish', 'Papers per year for New Researcher'),
+        )
+        for question, reference in cases:
+            for period in ('', ' since 2000'):
+                with self.subTest(question=question, period=period):
+                    expected = self.ask(reference + period + '?')
+                    self.assertEqual(expected['status'], 'answered', expected)
+                    answer = self.ask(question + period + '?')
+                    for key in ('status', 'answer', 'sources', 'calculations'):
+                        self.assertEqual(answer[key], expected[key], answer)
+
+        answer = self.ask('Papers each year in Atlantis?')
+        self.assertEqual(answer['status'], 'not_found', answer)
+        answer = self.ask('Papers each year about graph algorithms?')
+        self.assertEqual(answer['status'], 'outside_scope', answer)
+
     def test_per_year_publish_questions_match_named_trends(self):
         for name in ('New Researcher', 'Test Journal'):
             expected = self.ask(f'Papers per year for {name}')
@@ -639,6 +677,20 @@ class IntelligenceAPI(TestCase):
                 self.assertNotEqual(answer['answer'].split('\n')[1:], everything['answer'].split('\n')[1:])
                 self.assertEqual([s['kind'] for s in answer['sources']], [kind])
         self.assertEqual(self.ask('Papers per year in Atlantis')['status'], 'not_found')
+
+    def test_peak_year_alternative_word_orders(self):
+        for question, reference in (
+            ('In which year were the most papers published', 'Which year had the most papers'),
+            ('Which year did Test Journal publish most papers', 'Which year did Test Journal publish the most papers'),
+        ):
+            for period in ('', ' before 2005'):
+                with self.subTest(question=question, period=period):
+                    expected = self.ask(reference + period + '?')
+                    answer = self.ask(question + period + '?')
+                    self.assertEqual(answer['status'], 'answered', answer)
+                    self.assertEqual(answer['answer'], expected['answer'])
+                    self.assertEqual(answer['sources'], expected['sources'])
+                    self.assertEqual(answer['calculations'], expected['calculations'])
 
     def test_assistant_answers_which_year_had_the_most_papers(self):
         answer = self.ask('Which year had the most papers?')
@@ -683,6 +735,20 @@ class IntelligenceAPI(TestCase):
                 self.assertEqual(filters['year_from_inclusive'], 2020)
                 self.assertEqual(filters['year_to_inclusive'], 2029)
         self.assertNotEqual(self.ask('Top venues in the 2021s')['status'], 'answered')
+
+    def test_all_author_ranking_deduplicates_before_limiting(self):
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.execute("INSERT INTO authors VALUES (6, NULL)")
+            db.execute("INSERT INTO publication_authors SELECT publication_id, 6 FROM publications")
+            db.execute("INSERT INTO publication_authors VALUES (4, 3), (9, 3)")
+
+        rows = tools.author_ranking(limit=3).row['authors']
+        self.assertEqual([(a['author_id'], a['name'], a['publication_count']) for a in rows],
+                         [(1, 'Same Name', 5), (3, 'New Researcher', 5), (2, 'Same Name', 2)])
+        self.assertEqual(tools.author_ranking(year_from=2000, year_to=2000).row['authors'],
+                         [{'author_id': 1, 'name': 'Same Name', 'publication_count': 1}])
+        venue = tools.author_ranking(venue_id=2).row['authors']
+        self.assertEqual([(a['author_id'], a['publication_count']) for a in venue], [(3, 4), (4, 1)])
 
     def test_assistant_ranking_limits_and_years(self):
         for question, limit in (
@@ -1032,6 +1098,10 @@ class IntelligenceAPI(TestCase):
         self.assertEqual(full['status'], 'answered', full)
         self.assertEqual(len(full['calculations'][0]['result']['collaborators']), 7)
         for question in ('Top 5 coauthors of New Researcher',
+                         '5 closest coauthors of New Researcher',
+                         'Five closest coauthors of New Researcher',
+                         'The top 5 coauthors of New Researcher',
+                         'Who are the 5 closest coauthors of New Researcher?',
                          'Closest five coauthors of New Researcher'):
             with self.subTest(question=question):
                 five = self.ask(question)
@@ -1184,6 +1254,21 @@ class IntelligenceAPI(TestCase):
                 interpreted = _execute_interpreted_plan({'intent': 'coauthor_pair', 'slots': pair})
                 self.assertIn(sentence, interpreted.answer)
 
+    def test_compare_with_year_filters(self):
+        for names in ('New Researcher and Solo Researcher', 'New Venue vs. Test Journal'):
+            for period, start, end in (('since 2000', 2000, None), ('in 2005', 2005, 2005),
+                                       ('in the 1990s', 1990, 1999), ('2000-2005', 2000, 2005),
+                                       ('from 2000 to 2005', 2000, 2005)):
+                with self.subTest(names=names, period=period):
+                    answer = self.ask(f'Compare {names} {period}?')
+                    self.assertEqual(answer['status'], 'answered', answer)
+                    calc = answer['calculations'][0]
+                    self.assertEqual(calc['filters']['year_from_inclusive'], start)
+                    self.assertEqual(calc['filters'].get('year_to_inclusive'), end)
+                    if start == 2000 and end == 2005:
+                        expected = [0, 1] if 'Venue' in names else [0, 0]
+                        self.assertEqual(calc['result']['counts'], expected)
+
     def test_assistant_compares_names_without_their_kind(self):
         with duckdb.connect(str(self.use_fixture_copy())) as db:
             db.execute("UPDATE authors SET name='Example Author 0001' WHERE author_id=1")
@@ -1260,6 +1345,19 @@ class IntelligenceAPI(TestCase):
                 calc = answer['calculations'][0]
                 self.assertEqual(calc['result']['publication_count'], count)
                 self.assertEqual(calc['filters']['venue_id'], 2)
+
+    def test_author_venue_counts_accept_have_in(self):
+        for suffix in ('?', f' in {self.end}?'):
+            with self.subTest(suffix=suffix):
+                expected = self.ask('How many papers did New Researcher publish in New Venue' + suffix)
+                answer = self.ask('How many papers does New Researcher have in New Venue' + suffix)
+                self.assertEqual(answer['status'], 'answered', answer)
+                self.assertEqual(answer['answer'], expected['answer'])
+                self.assertEqual(answer['calculations'], expected['calculations'])
+
+        missing = self.ask('How many papers does Unknown Person have in New Venue?')
+        self.assertEqual(missing['status'], 'not_found')
+        self.assertIn('“Unknown Person”', missing['answer'])
 
     def test_author_venue_count_accepts_year_before_or_after_venue(self):
         for period, count, bounds in (
@@ -1358,6 +1456,25 @@ class IntelligenceAPI(TestCase):
                                  [f'{i}. Paper {n} ({2000 + n // 2})' for i, n in enumerate(expected, 1)])
         self.assertEqual(self.ask('Newest papers in Atlantis')['status'], 'not_found')
 
+    def test_newest_venue_papers_filter_only_the_trailing_period(self):
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.execute("UPDATE venues SET name='2005 Workshop' WHERE venue_id=1")
+        for period, label, ids in (
+            ('', '', [4, 3, 2, 1]),
+            (' in 2000', 'in 2000', [1]),
+            (' before 2001', 'through 2000', [1]),
+            (f' from {self.start} to {self.end}', f'from {self.start} to {self.end}', [4, 3]),
+        ):
+            with self.subTest(period=period):
+                answer = self.ask(f'Newest papers in 2005 Workshop{period}?')
+                self.assertEqual(answer['status'], 'answered', answer)
+                self.assertIn('2005 Workshop' + (f' {label}' if label else ','), answer['answer'])
+                self.assertEqual([r['href'] for r in answer['sources']],
+                                 ['/venues/1', *(f'/papers/{n}' for n in ids)])
+        empty = self.ask('Latest papers in 2005 Workshop before 2000')
+        self.assertEqual(empty['status'], 'insufficient_evidence')
+        self.assertIn('through 1999', empty['answer'])
+
     def test_assistant_has_no_newest_papers_in_empty_venue(self):
         answer = self.ask('Latest papers in Empty Venue')
         self.assertEqual(answer['status'], 'insufficient_evidence', answer)
@@ -1379,6 +1496,26 @@ class IntelligenceAPI(TestCase):
                     for field in ('status', 'answer', 'sources', 'calculations'):
                         self.assertEqual(answer[field], expected[field], question)
         self.assertEqual(self.ask('What is the newest paper?')['limitation_code'], 'no_supported_route')
+
+    def test_first_and_oldest_papers(self):
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.executemany("INSERT INTO publications VALUES (?, ?, 1, 'article', ?, ?)",
+                           [(n, 1980 + n // 2, f'Early Paper {n}', f'conf/test/p{n}') for n in range(20, 32)])
+            db.executemany('INSERT INTO publication_authors VALUES (?, 3)', [(n,) for n in (*range(20, 32), 20, 8)])
+            db.execute("INSERT INTO authors VALUES (20, 'Undated Only')")
+            db.execute('INSERT INTO publication_authors VALUES (8, 20)')
+
+        for wording, ids in (('First paper', [20, 21]), ('Oldest papers', range(20, 30))):
+            with self.subTest(wording=wording):
+                answer = self.ask(f'{wording} by New Researcher?')
+                self.assertEqual(answer['status'], 'answered', answer)
+                self.assertIn('without a year', answer['answer'])
+                self.assertEqual([s['href'] for s in answer['sources']],
+                                 ['/authors/3', *(f'/papers/{n}' for n in ids)])
+                for n in ids:
+                    self.assertIn(f'Early Paper {n} ({1980 + n // 2})', answer['answer'])
+        self.assertEqual(self.ask('First paper by Undated Only')['status'], 'insufficient_evidence')
+        self.assertEqual(self.ask('Oldest papers by Unknown Author')['status'], 'not_found')
 
     def test_assistant_does_not_list_undated_papers_as_the_newest(self):
         with duckdb.connect(str(self.use_fixture_copy())) as db:

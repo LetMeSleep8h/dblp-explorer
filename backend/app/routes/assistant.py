@@ -406,9 +406,11 @@ def _collaborator_answer(name: str, *, count_only: bool = False,
     return _answer('answered', '\n'.join(lines), sources=sources, calculations=[_calculation(evidence)])
 
 
-def _newest_papers_answer(subject: tools.Evidence) -> AssistantQueryResponse:
+def _newest_papers_answer(subject: tools.Evidence, *, year_from: int | None = None,
+                          year_to: int | None = None) -> AssistantQueryResponse:
+    interval = _year_phrase(year_from, year_to)
     if subject.kind == 'venue':
-        evidence = tools.newest_venue_publications(int(subject.row['venue_id']))
+        evidence = tools.newest_venue_publications(int(subject.row['venue_id']), year_from=year_from, year_to=year_to)
         preposition = 'in'
     else:
         evidence = tools.newest_author_publications(int(subject.row['author_id']))
@@ -416,11 +418,11 @@ def _newest_papers_answer(subject: tools.Evidence) -> AssistantQueryResponse:
     papers = evidence.row['publications']
     if not papers:
         return _answer('insufficient_evidence',
-                       f"No dated DBLP publication record was found for {subject.row['name']}, so the newest papers cannot be listed.",
+                       f"No dated DBLP publication record was found for {subject.row['name']}{interval}, so the newest papers cannot be listed.",
                        sources=[_source(subject)], calculations=[_calculation(evidence)],
                        code=f'no_dated_{subject.kind}_publications')
     sources = [_source(tools.Evidence('paper', paper)) for paper in papers]
-    lines = [f"Newest DBLP papers {preposition} {subject.row['name']}, up to {evidence.filters['limit']} (records without a year are excluded):"]
+    lines = [f"Newest DBLP papers {preposition} {subject.row['name']}{interval}, up to {evidence.filters['limit']} (records without a year are excluded):"]
     lines.extend(f"{i}. {source['title']} ({paper['year']})"
                  for i, (source, paper) in enumerate(zip(sources, papers), 1))
     lines.append('DBLP stores the year, not the order of publications within that year.')
@@ -654,16 +656,19 @@ def _execute_query_uncached(req: AssistantQueryRequest):
         if general and re.search(r'\b(?:top|rank(?:ing|ed)?|most (?:prolific|productive))\b.*\b(?:authors?|researchers?)\b|\b(?:(?:authors?|researchers?)\b.*|who\s+(?:has|have)\s+(?:the\s+)?)\bmost\s+(?:papers|publications)', lower):
             return _ranking_answer('author', q, year_from, year_to)
 
-        # A named trend can put "per year" on either side of the subject.
+        # Annual trends accept either wording, on either side of the subject.
+        annual = r'(?:per|each)\s+year'
         trend_subject = re.fullmatch(
-            r'how many (?:papers|publications) did (.+?) publish per year' + _YEAR_PHRASE + r'[?!.]*', q, re.I)
+            rf'how many (?:papers|publications) (?:did|does) (.+?) publish {annual}' + _YEAR_PHRASE + r'[?!.]*', q, re.I)
         if not trend_subject:
             trend_subject = re.fullmatch(
-                r'how many (?:papers|publications) per year did (.+?) publish' + _YEAR_PHRASE + r'[?!.]*', q, re.I)
-        if trend_subject or re.search(r'\b(?:publication|publishing|paper)\s+trend|\bpublications?\s+per\s+year|\bpapers?\s+per\s+year', lower):
+                rf'how many (?:papers|publications) {annual} (?:did|does) (.+?) publish' + _YEAR_PHRASE + r'[?!.]*', q, re.I)
+        corpus_trend = re.fullmatch(
+            rf'how many (?:papers|publications) (?:were|are) published {annual}' + _YEAR_PHRASE + r'[?!.]*', q, re.I)
+        if corpus_trend or trend_subject or re.search(rf'\b(?:publication|publishing|paper)\s+trend|\b(?:publications?|papers?)\s+{annual}', lower):
             subject = None
             subject_match = trend_subject or re.search(
-                r'\b(?:trend|per\s+year)s?\s+(?:for|of|in|at|by)\s+(?!(?:19|20)\d{2}\b)(.+?)'
+                rf'\b(?:trend|{annual})s?\s+(?:for|of|in|at|by)\s+(?!(?:19|20)\d{{2}}\b)(.+?)'
                 + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
             if subject_match and _has_other_condition(subject_match.group(1)):
                 name = subject_match.group(1).strip().strip('“”"\'')
@@ -672,7 +677,7 @@ def _execute_query_uncached(req: AssistantQueryRequest):
                 if error:
                     return error
                 subject = found[0]
-            elif not general:
+            elif not corpus_trend and _has_other_condition(re.sub(r'\beach\s+year\b', 'per year', q, flags=re.I)):
                 return _answer('outside_scope',
                                'A trend can be shown for all of DBLP, or for one venue or author, as in “publication trend for VLDB”.',
                                code='trend_subject_not_understood')
@@ -688,8 +693,10 @@ def _execute_query_uncached(req: AssistantQueryRequest):
                            calculations=[_calculation(evidence)])
 
         most_year = re.fullmatch(
-            r'\s*(?:in\s+|during\s+)?(?:which|what)\s+year\s+(?:did\s+(?P<subject>.+?)\s+(?:publish|have)\s+'
-            r'|(?:had|has|saw|has\s+seen)\s+)the\s+most\s+(?:papers?|publications?)'
+            r'\s*(?:in\s+|during\s+)?(?:which|what)\s+year\s+'
+            r'(?:(?:did\s+(?P<subject>.+?)\s+(?:publish|have)|had|has|saw|has\s+seen)\s+'
+            r'(?:the\s+)?most\s+(?:papers?|publications?)'
+            r'|were\s+the\s+most\s+(?:papers|publications)\s+published)'
             + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
         if most_year:
             subject = None
@@ -743,10 +750,38 @@ def _execute_query_uncached(req: AssistantQueryRequest):
 
         papers_in_match = re.fullmatch(
             r'(?:(?:what are|show(?: me)?|list|find)\s+)?(?:the\s+)?'
-            r'(?:latest|newest)\s+(?:papers|publications)\s+in\s+(.+?)[?!.]*', q, re.I)
+            r'(?:latest|newest)\s+(?:papers|publications)\s+in\s+(.+?)' + _YEAR_PHRASE + r'[?!.]*', q, re.I)
         if papers_in_match:
             venues, error = _resolve('venue', papers_in_match.group(1).strip('"“” '))
-            return error or _newest_papers_answer(venues[0])
+            # A leading year can be part of the venue name, e.g. 2005 Workshop.
+            start, end = _year_bounds(q[papers_in_match.end(1):])
+            return error or _newest_papers_answer(venues[0], year_from=start, year_to=end)
+
+        oldest_match = re.fullmatch(
+            r'(?:(?:what (?:is|are)|show|list)\s+)?(?:the\s+)?(?:first|oldest)\s+'
+            r'(?:paper|publication)(s)?\s+by\s+(.+?)[?!.]*', q, re.I)
+        if oldest_match:
+            authors, error = _resolve('author', oldest_match.group(2).strip('"“” '))
+            if error:
+                return error
+            author = authors[0]
+            first_year_only = not oldest_match.group(1)
+            evidence = tools.oldest_author_publications(int(author.row['author_id']), first_year_only=first_year_only)
+            papers = evidence.row['publications']
+            if not papers:
+                return _answer('insufficient_evidence',
+                               f"No dated DBLP publication record was found for {author.row['name']}.",
+                               sources=[_source(author)], calculations=[_calculation(evidence)],
+                               code='no_dated_author_publications')
+            label = 'Papers in the earliest recorded year' if first_year_only else 'Oldest DBLP papers'
+            lines = [f"{label} by {author.row['name']}, up to ten (records without a year are excluded):"]
+            sources = [_source(author)]
+            for i, paper in enumerate(papers, 1):
+                source = _source(tools.Evidence('paper', paper))
+                sources.append(source)
+                lines.append(f"{i}. {source['title']} ({paper['year']})")
+            lines.append('DBLP stores the year, not the order within it. Author names may group homonyms.')
+            return _answer('answered', '\n'.join(lines), sources=sources, calculations=[_calculation(evidence)])
 
         papers_by_match = re.search(
             r"^\s*(?:(?:what\s+(?:is|are)|what['’]s|tell\s+me|show(?:\s+me)?|list|find)\s+)?(?:the\s+)?"
@@ -855,22 +890,27 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             name = count_match.group(1).strip().strip('“”"\'')
             return _collaborator_answer(name, count_only=True)
 
+        list_size = r'[1-9]\d{0,2}|' + '|'.join(_NUMBER_WORDS)
         collaborator_match = re.search(
             r'^\s*(?:who\s+(?:has\s+)?(?:coauthored|collaborated|worked)\s+with\s+|'
-            r'(?:(?:who\s+are|show(?:\s+me)?|list)\s+(?:the\s+)?)?'
-            r'(?:(?:top|closest)(?:\s+(?P<count>[1-9]\d{0,2}|' + '|'.join(_NUMBER_WORDS) + r'))?\s+)?'
+            r'(?:(?:who\s+are|show(?:\s+me)?|list)\s+)?(?:the\s+)?'
+            rf'(?:(?:top|closest)(?:\s+(?P<count>{list_size}))?\s+'
+            rf'|(?P<before_closest>{list_size})\s+closest\s+)?'
             r'(?:co-?authors|collaborators)\s+of\s+)(?P<author>.+?)' + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
         if not collaborator_match:
             collaborator_match = re.search(
                 r'^\s*who\s+did\s+(?P<author>.+?)\s+write\s+with' + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
         if collaborator_match:
             name = collaborator_match.group('author').strip().strip('“”"\'')
-            count = collaborator_match.groupdict().get('count')
+            groups = collaborator_match.groupdict()
+            count = groups.get('count') or groups.get('before_closest')
             limit = (int(count) if count.isdigit() else _NUMBER_WORDS[count.lower()]) if count else 10
             start, end = _year_bounds(q[collaborator_match.end('author'):])
             return _collaborator_answer(name, limit=min(limit, 10), year_from=start, year_to=end)
 
-        compare_match = re.search(r'^\s*compare\s+(?:(authors?|researchers?|venues?)\s+)?(.+?)\s+(?:vs\.?|and)\s+(.+?)(?:\s+from\s+(19\d{2}|20\d{2})\s+(?:to|through)\s+(19\d{2}|20\d{2}))?[?!.]*\s*$', q, re.I)
+        compare_match = re.search(
+            r'^\s*compare\s+(?:(authors?|researchers?|venues?)\s+)?(.+?)\s+(?:vs\.?|and)\s+(.+?)'
+            + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
         kind = None
         if compare_match:
             names = [part.strip().strip('“”\"\'') for part in (compare_match.group(2), compare_match.group(3))]
@@ -881,8 +921,7 @@ def _execute_query_uncached(req: AssistantQueryRequest):
                 if error:
                     return error
         if kind:
-            if compare_match.group(4):
-                year_from, year_to = int(compare_match.group(4)), int(compare_match.group(5))
+            year_from, year_to = _year_bounds(q[compare_match.end(3):])
             entities = []
             for name in names:
                 found, error = _resolve(kind, name)
@@ -963,7 +1002,7 @@ def _execute_query_uncached(req: AssistantQueryRequest):
         if author_match:
             name = author_match.group(1).strip().strip('“”\"\'')
             # The outer match has already removed a possible trailing year or decade.
-            author_venue = re.fullmatch(rf'(.+?)\s+publish\s+(?:({_YEAR_FILTER})\s+)?in\s+(.+)', name, re.I)
+            author_venue = re.fullmatch(rf'(.+?)\s+(?:publish|have)\s+(?:({_YEAR_FILTER})\s+)?in\s+(.+)', name, re.I)
             if author_venue:
                 authors, error = _resolve('author', author_venue.group(1))
                 if error:

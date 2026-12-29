@@ -300,12 +300,14 @@ def author_ranking(limit: int = 10, year_from: int | None = None,
             query_params: tuple[Any, ...] = (limit,)
             filters['calculation_source'] = 'verified repaired-candidate author_stats; distinct publication IDs'
         else:
-            # Avoid joining all 8.7M publication rows for the unfiltered ranking.
+            # Aggregate narrow IDs first so names are joined once per author.
             ranking_sql = (
-                'SELECT a.author_id, a.name, count(DISTINCT pa.publication_id) AS publication_count '
-                'FROM authors a JOIN publication_authors pa ON pa.author_id=a.author_id '
-                'WHERE a.name IS NOT NULL GROUP BY a.author_id, a.name '
-                'ORDER BY publication_count DESC, a.author_id LIMIT ?')
+                'WITH counts AS ('
+                'SELECT author_id, count(DISTINCT publication_id) AS publication_count '
+                'FROM publication_authors GROUP BY author_id) '
+                'SELECT a.author_id, a.name, c.publication_count FROM counts c '
+                'JOIN authors a ON a.author_id=c.author_id WHERE a.name IS NOT NULL '
+                'ORDER BY c.publication_count DESC, a.author_id LIMIT ?')
             query_params = (limit,)
     else:
         ranking_sql = (
@@ -541,6 +543,22 @@ def planned_database_query(plan: dict[str, Any]) -> Evidence:
     )
 
 
+def oldest_author_publications(author_id: int, *, first_year_only: bool = False) -> Evidence:
+    """Return up to ten dated papers, preserving ties within the earliest year."""
+    require_fields('publication_authors', {'publication_id', 'author_id'})
+    require_fields('publications', {'publication_id', 'db_key', 'title', 'year'})
+    earliest = 'QUALIFY p.year = min(p.year) OVER () ' if first_year_only else ''
+    rows = _select(
+        'SELECT DISTINCT p.publication_id, p.db_key, p.title, p.year '
+        'FROM publication_authors pa JOIN publications p ON p.publication_id=pa.publication_id '
+        'WHERE pa.author_id=? AND p.year IS NOT NULL ' + earliest +
+        'ORDER BY p.year, p.publication_id LIMIT 10', (author_id,))
+    return Evidence('oldest_author_publications', {'publications': rows},
+                    'Dated records for the exact author ID in ascending year and publication ID order',
+                    {'author_ids': [author_id], 'year_nulls': 'excluded', 'first_year_only': first_year_only,
+                     'limit': 10, 'qualification': AUTHOR_IDENTITY_NOTE})
+
+
 def latest_author_publications(author_id: int, limit: int = 10) -> Evidence:
     """Return all top-year papers for an exact author ID (year is not a date)."""
     limit = min(max(int(limit), 1), 10)
@@ -564,17 +582,30 @@ def latest_author_publications(author_id: int, limit: int = 10) -> Evidence:
         {'author_id': author_id, 'year_nulls': 'excluded', 'tie_limit': limit})
 
 
-def newest_venue_publications(venue_id: int, limit: int = 10) -> Evidence:
-    """List the newest dated papers of an exact venue ID over all years."""
+def newest_venue_publications(venue_id: int, limit: int = 10, *,
+                              year_from: int | None = None, year_to: int | None = None) -> Evidence:
+    """List the newest dated papers of an exact venue ID in the requested period."""
+    if year_from is not None and year_to is not None and year_from > year_to:
+        raise ValueError('The starting year must not exceed the ending year')
     limit = min(max(int(limit), 1), 10)
     require_fields('publications', {'publication_id', 'db_key', 'title', 'year', 'venue_id'})
+    filters = {'venue_id': venue_id, 'year_nulls': 'excluded', 'limit': limit}
+    where = 'WHERE venue_id=? AND year IS NOT NULL'
+    params = [venue_id]
+    if year_from is not None:
+        where += ' AND year >= ?'
+        params.append(year_from)
+        filters['year_from_inclusive'] = year_from
+    if year_to is not None:
+        where += ' AND year <= ?'
+        params.append(year_to)
+        filters['year_to_inclusive'] = year_to
     rows = _select(
-        'SELECT publication_id, db_key, title, year FROM publications '
-        'WHERE venue_id=? AND year IS NOT NULL '
-        'ORDER BY year DESC, publication_id LIMIT ?', (venue_id, limit))
+        'SELECT publication_id, db_key, title, year FROM publications ' + where +
+        ' ORDER BY year DESC, publication_id LIMIT ?', (*params, limit))
     return Evidence('newest_venue_publications', {'publications': rows},
                     'Dated records for the exact venue ID, newest stored year first; publication ID breaks ties',
-                    {'venue_id': venue_id, 'year_nulls': 'excluded', 'limit': limit})
+                    filters)
 
 
 def newest_author_publications(author_id: int, limit: int = 10) -> Evidence:
