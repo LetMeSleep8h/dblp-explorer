@@ -612,6 +612,19 @@ class IntelligenceAPI(TestCase):
                 self.assertEqual(answer['sources'][0]['href'], '/venues/2')
                 self.assertEqual(answer['calculations'][0]['result']['publication_count'], count)
 
+    def test_annual_counts_with_passive_and_present_tense_questions(self):
+        for question, reference in (
+            ('How many papers were published per year', 'Papers per year'),
+            ('How many papers does Test Journal publish per year', 'Papers per year for Test Journal'),
+        ):
+            for period in ('', ' since 2000'):
+                with self.subTest(question=question, period=period):
+                    expected = self.ask(reference + period + '?')
+                    answer = self.ask(question + period + '?')
+                    self.assertEqual(answer['status'], 'answered', answer)
+                    self.assertEqual(answer['answer'], expected['answer'])
+                    self.assertEqual(answer['calculations'], expected['calculations'])
+
     def test_per_year_publish_questions_match_named_trends(self):
         for name in ('New Researcher', 'Test Journal'):
             expected = self.ask(f'Papers per year for {name}')
