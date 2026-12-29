@@ -1166,6 +1166,21 @@ class IntelligenceAPI(TestCase):
                 interpreted = _execute_interpreted_plan({'intent': 'coauthor_pair', 'slots': pair})
                 self.assertIn(sentence, interpreted.answer)
 
+    def test_compare_with_year_filters(self):
+        for names in ('New Researcher and Solo Researcher', 'New Venue vs. Test Journal'):
+            for period, start, end in (('since 2000', 2000, None), ('in 2005', 2005, 2005),
+                                       ('in the 1990s', 1990, 1999), ('2000-2005', 2000, 2005),
+                                       ('from 2000 to 2005', 2000, 2005)):
+                with self.subTest(names=names, period=period):
+                    answer = self.ask(f'Compare {names} {period}?')
+                    self.assertEqual(answer['status'], 'answered', answer)
+                    calc = answer['calculations'][0]
+                    self.assertEqual(calc['filters']['year_from_inclusive'], start)
+                    self.assertEqual(calc['filters'].get('year_to_inclusive'), end)
+                    if start == 2000 and end == 2005:
+                        expected = [0, 1] if 'Venue' in names else [0, 0]
+                        self.assertEqual(calc['result']['counts'], expected)
+
     def test_assistant_compares_names_without_their_kind(self):
         with duckdb.connect(str(self.use_fixture_copy())) as db:
             db.execute("UPDATE authors SET name='Example Author 0001' WHERE author_id=1")

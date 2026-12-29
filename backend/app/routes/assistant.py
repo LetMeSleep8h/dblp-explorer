@@ -866,7 +866,9 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             limit = (int(count) if count.isdigit() else _NUMBER_WORDS[count.lower()]) if count else 10
             return _collaborator_answer(name, limit=min(limit, 10))
 
-        compare_match = re.search(r'^\s*compare\s+(?:(authors?|researchers?|venues?)\s+)?(.+?)\s+(?:vs\.?|and)\s+(.+?)(?:\s+from\s+(19\d{2}|20\d{2})\s+(?:to|through)\s+(19\d{2}|20\d{2}))?[?!.]*\s*$', q, re.I)
+        compare_match = re.search(
+            r'^\s*compare\s+(?:(authors?|researchers?|venues?)\s+)?(.+?)\s+(?:vs\.?|and)\s+(.+?)'
+            + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
         kind = None
         if compare_match:
             names = [part.strip().strip('“”\"\'') for part in (compare_match.group(2), compare_match.group(3))]
@@ -877,8 +879,7 @@ def _execute_query_uncached(req: AssistantQueryRequest):
                 if error:
                     return error
         if kind:
-            if compare_match.group(4):
-                year_from, year_to = int(compare_match.group(4)), int(compare_match.group(5))
+            year_from, year_to = _year_bounds(q[compare_match.end(3):])
             entities = []
             for name in names:
                 found, error = _resolve(kind, name)
