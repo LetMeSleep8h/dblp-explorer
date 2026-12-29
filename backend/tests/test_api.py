@@ -1199,6 +1199,19 @@ class IntelligenceAPI(TestCase):
                 self.assertEqual(calc['result']['publication_count'], count)
                 self.assertEqual(calc['filters']['venue_id'], 2)
 
+    def test_author_venue_counts_accept_have_in(self):
+        for suffix in ('?', f' in {self.end}?'):
+            with self.subTest(suffix=suffix):
+                expected = self.ask('How many papers did New Researcher publish in New Venue' + suffix)
+                answer = self.ask('How many papers does New Researcher have in New Venue' + suffix)
+                self.assertEqual(answer['status'], 'answered', answer)
+                self.assertEqual(answer['answer'], expected['answer'])
+                self.assertEqual(answer['calculations'], expected['calculations'])
+
+        missing = self.ask('How many papers does Unknown Person have in New Venue?')
+        self.assertEqual(missing['status'], 'not_found')
+        self.assertIn('“Unknown Person”', missing['answer'])
+
     def test_assistant_resolves_author_and_venue_separately(self):
         for author, venue, missing in [('Unknown Person', 'New Venue', 'Unknown Person'),
                                        ('New Researcher', 'Unknown Venue', 'Unknown Venue')]:

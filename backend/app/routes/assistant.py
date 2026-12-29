@@ -956,7 +956,7 @@ def _execute_query_uncached(req: AssistantQueryRequest):
         if author_match:
             name = author_match.group(1).strip().strip('“”\"\'')
             # The outer match has already removed any trailing year or decade.
-            author_venue = re.fullmatch(r'(.+?)\s+publish\s+in\s+(.+)', name, re.I)
+            author_venue = re.fullmatch(r'(.+?)\s+(?:publish|have)\s+in\s+(.+)', name, re.I)
             if author_venue:
                 authors, error = _resolve('author', author_venue.group(1))
                 if error:
