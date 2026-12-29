@@ -726,6 +726,50 @@ class IntelligenceAPI(TestCase):
         self.assertNotEqual(self.ask('Top authors about databases')['status'], 'answered')
         self.assertNotIn('venue_id', self.ask('Top authors in 2000')['calculations'][0]['filters'])
 
+    def test_assistant_understands_venue_author_ranking_variants(self):
+        for question, canonical in (
+            ('Who are the top authors in Test Journal?', 'Top authors in Test Journal'),
+            ('Top authors at Test Journal', 'Top authors in Test Journal'),
+            ('Most prolific authors in Test Journal', 'Top authors in Test Journal'),
+            ('Who are the top 2 researchers at Test Journal?', 'Top 2 researchers in Test Journal'),
+            ('Who are the top two authors in Test Journal in 2000?', 'Top 2 authors in Test Journal in 2000'),
+            ('2 most prolific authors at Test Journal in 2000', 'Top 2 authors in Test Journal in 2000'),
+            ('Who are the two most productive researchers at Test Journal?', 'Top 2 researchers in Test Journal'),
+        ):
+            with self.subTest(question=question):
+                expected = self.ask(canonical)
+                answer = self.ask(question)
+                self.assertEqual(expected['status'], 'answered', expected)
+                self.assertEqual(answer['status'], 'answered', answer)
+                for key in ('answer', 'sources', 'calculations'):
+                    self.assertEqual(answer[key], expected[key])
+                self.assertEqual(answer['calculations'][0]['filters']['venue_id'], 1)
+
+        for question, canonical in (
+            ('Who are the top authors?', 'Top authors'),
+            ('Who are the top authors in 2000?', 'Top authors in 2000'),
+            ('Most prolific authors in 2000', 'Top authors in 2000'),
+        ):
+            with self.subTest(question=question):
+                answer = self.ask(question)
+                self.assertEqual(answer['status'], 'answered', answer)
+                self.assertEqual(answer['calculations'], self.ask(canonical)['calculations'])
+                self.assertNotIn('venue_id', answer['calculations'][0]['filters'])
+        answer = self.ask('Who are the top authors in 2005?')
+        expected = self.ask('Top authors in 2005')
+        for key in ('status', 'answer', 'sources', 'calculations'):
+            self.assertEqual(answer[key], expected[key])
+        for question in ('Top authors about databases', 'Most prolific authors about databases'):
+            with self.subTest(question=question):
+                self.assertNotEqual(self.ask(question)['status'], 'answered')
+
+    def test_venue_author_ranking_does_not_treat_venue_name_as_count(self):
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.execute("UPDATE venues SET name = 'Five Journal' WHERE venue_id = 1")
+        answer = self.ask('Who are the top authors at Five Journal?')
+        self.assertEqual(answer['status'], 'answered', answer)
+        self.assertEqual(answer['calculations'][0]['filters'], {'limit': 10, 'venue_id': 1})
+
     def test_assistant_ranks_authors_when_a_venue_ends_with_a_question_mark(self):
         with duckdb.connect(str(self.use_fixture_copy())) as db:
             db.execute("UPDATE venues SET name = 'Which Journal?' WHERE venue_id = 1")
@@ -782,7 +826,7 @@ class IntelligenceAPI(TestCase):
                          'Please show me the top researchers from 2015 to 2017'):
             with self.subTest(question=question):
                 self.assertEqual(self.ask(question)['status'], 'answered')
-        for question in ('Top authors in graph neural networks', 'Who are the top authors at Test Journal?', 'Top venues for vision'):
+        for question in ('Top authors in graph neural networks', 'Who are the top authors at Unknown Venue?', 'Top venues for vision'):
             with self.subTest(question=question):
                 self.assertNotEqual(self.ask(question)['status'], 'answered')
 
@@ -1211,6 +1255,49 @@ class IntelligenceAPI(TestCase):
         missing = self.ask('How many papers does Unknown Person have in New Venue?')
         self.assertEqual(missing['status'], 'not_found')
         self.assertIn('“Unknown Person”', missing['answer'])
+
+    def test_author_venue_count_accepts_year_before_or_after_venue(self):
+        for period, count, bounds in (
+                (f'in {self.end}', 1, {'year_from_inclusive': self.end, 'year_to_inclusive': self.end}),
+                (f'between {self.start} and {self.end}', 1,
+                 {'year_from_inclusive': self.start, 'year_to_inclusive': self.end}),
+                (f'since {self.end}', 3, {'year_from_inclusive': self.end}),
+                (f'in {self.start}–{self.end}', 1,
+                 {'year_from_inclusive': self.start, 'year_to_inclusive': self.end})):
+            with self.subTest(period=period):
+                expected = self.ask(f'How many papers did New Researcher publish in New Venue {period}?')
+                self.assertEqual(expected['status'], 'answered', expected)
+                actual = self.ask(f'How many papers did New Researcher publish {period} in New Venue?')
+                for key in ('status', 'answer', 'sources', 'calculations'):
+                    self.assertEqual(actual[key], expected[key])
+                self.assertEqual([s['href'] for s in actual['sources']], ['/authors/3', '/venues/2'])
+                self.assertEqual(actual['calculations'][0]['result']['publication_count'], count)
+                self.assertEqual(actual['calculations'][0]['filters'], {'entity_id': 3, 'venue_id': 2, **bounds})
+
+    def test_author_venue_count_does_not_use_years_in_venue_names(self):
+        path = self.use_fixture_copy()
+        for name in ('2005 Workshop', 'Workshop in 2005 Proceedings', 'Workshop in 2005'):
+            with self.subTest(venue=name):
+                # Also retain a distinct shorter name, so the literal trailing
+                # year is not mistaken for a filter on a different venue.
+                with duckdb.connect(str(path)) as db:
+                    db.execute('UPDATE venues SET name = ? WHERE venue_id = 2', (name,))
+                    db.execute("UPDATE venues SET name = 'Workshop' WHERE venue_id = 3")
+                clear_cache()
+                _answer_cache.clear()
+                for question, count, bounds in (
+                    (f'How many papers did New Researcher publish in {name}?', 3, {}),
+                    (f'How many papers did New Researcher publish in {name} in {self.end}?', 1,
+                     {'year_from_inclusive': self.end, 'year_to_inclusive': self.end}),
+                    (f'How many papers did New Researcher publish in {self.end} in {name}?', 1,
+                     {'year_from_inclusive': self.end, 'year_to_inclusive': self.end}),
+                ):
+                    with self.subTest(question=question):
+                        answer = self.ask(question)
+                        self.assertEqual(answer['status'], 'answered', answer)
+                        self.assertEqual([s['href'] for s in answer['sources']], ['/authors/3', '/venues/2'])
+                        self.assertEqual(answer['calculations'][0]['result']['publication_count'], count)
+                        self.assertEqual(answer['calculations'][0]['filters'], {'entity_id': 3, 'venue_id': 2, **bounds})
 
     def test_assistant_resolves_author_and_venue_separately(self):
         for author, venue, missing in [('Unknown Person', 'New Venue', 'Unknown Person'),

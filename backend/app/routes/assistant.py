@@ -628,9 +628,12 @@ def _execute_query_uncached(req: AssistantQueryRequest):
                        code='invalid_year_range')
     try:
         general = not _has_other_condition(q)
+        ranking_count = rf'(?:(?:[1-9]\d{{0,2}}|{"|".join(_NUMBER_WORDS)})\s+)?'
         authors_in_venue = re.fullmatch(
-            rf'top\s+(?:(?:[1-9]\d{{0,2}}|{"|".join(_NUMBER_WORDS)})\s+)?'
-            rf'(?:authors?|researchers?)\s+(?!{_YEAR_FILTER}[?!.]*$)in\s+(.+?)(?:\s+{_YEAR_FILTER}[?!.]*)?', q, re.I)
+            rf'(?:who\s+are\s+(?:the\s+)?)?'
+            rf'(?:top\s+{ranking_count}|{ranking_count}most\s+(?:prolific|productive)\s+)'
+            rf'(?:authors?|researchers?)\s+(?!{_YEAR_FILTER}[?!.]*$)(?:in|at)\s+(.+?)'
+            rf'(?:\s+{_YEAR_FILTER}[?!.]*)?', q, re.I)
         if authors_in_venue:
             name = authors_in_venue.group(1).strip()
             # A question mark can belong to a venue name. Try the full name first.
@@ -955,15 +958,27 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             author_match = None
         if author_match:
             name = author_match.group(1).strip().strip('“”\"\'')
-            # The outer match has already removed any trailing year or decade.
-            author_venue = re.fullmatch(r'(.+?)\s+(?:publish|have)\s+in\s+(.+)', name, re.I)
+            # The outer match has already removed a possible trailing year or decade.
+            author_venue = re.fullmatch(rf'(.+?)\s+(?:publish|have)\s+(?:({_YEAR_FILTER})\s+)?in\s+(.+)', name, re.I)
             if author_venue:
                 authors, error = _resolve('author', author_venue.group(1))
                 if error:
                     return error
-                venues, error = _resolve('venue', author_venue.group(2))
+                period = author_venue.group(2)
+                venue_name = author_venue.group(3)
+                trailing = author_question[author_match.end(1):].strip().rstrip('?!.')
+                if trailing:
+                    # A venue can itself end in a year phrase. Prefer the complete
+                    # exact name; a leading filter already fixes the period.
+                    venues, error = _resolve('venue', f'{venue_name} {trailing}')
+                    if not venues and period is None:
+                        venues, error = _resolve('venue', venue_name)
+                        period = trailing
+                else:
+                    venues, error = _resolve('venue', venue_name)
                 if error:
                     return error
+                year_from, year_to = _year_bounds(period or '')
                 return _paper_count_answer('author', authors[0], year_from, year_to, venues[0])
 
             # "How many papers in VLDB" names a place, and "did VLDB publish" can mean a venue too.
