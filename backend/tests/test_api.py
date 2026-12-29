@@ -628,7 +628,7 @@ class IntelligenceAPI(TestCase):
         for question in ('How many papers in Test Journal', 'Top venues'):
             expected = self.ask(question + ' from 2000 to 2005?')
             self.assertEqual(expected['status'], 'answered', expected)
-            for period in ('from 2000-2005', '2000-2005', 'from 2000–2005', '2000 – 2005'):
+            for period in ('from 2000-2005', '2000-2005', 'from 2000–2005', '2000 – 2005', 'in 2000-2005'):
                 with self.subTest(question=question, period=period):
                     answer = self.ask(f'{question} {period}?')
                     self.assertEqual(answer['status'], 'answered', answer)
