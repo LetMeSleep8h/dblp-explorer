@@ -849,17 +849,20 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             name = count_match.group(1).strip().strip('“”"\'')
             return _collaborator_answer(name, count_only=True)
 
+        list_size = r'[1-9]\d{0,2}|' + '|'.join(_NUMBER_WORDS)
         collaborator_match = re.search(
             r'^\s*(?:who\s+(?:has\s+)?(?:coauthored|collaborated|worked)\s+with\s+|'
-            r'(?:(?:who\s+are|show(?:\s+me)?|list)\s+(?:the\s+)?)?'
-            r'(?:(?:top|closest)(?:\s+(?P<count>[1-9]\d{0,2}|' + '|'.join(_NUMBER_WORDS) + r'))?\s+)?'
+            r'(?:(?:who\s+are|show(?:\s+me)?|list)\s+)?(?:the\s+)?'
+            rf'(?:(?:top|closest)(?:\s+(?P<count>{list_size}))?\s+'
+            rf'|(?P<before_closest>{list_size})\s+closest\s+)?'
             r'(?:co-?authors|collaborators)\s+of\s+)(?P<author>.+?)[?!.]*\s*$', q, re.I)
         if not collaborator_match:
             collaborator_match = re.search(
                 r'^\s*who\s+did\s+(?P<author>.+?)\s+write\s+with[?!.]*\s*$', q, re.I)
         if collaborator_match:
             name = collaborator_match.group('author').strip().strip('“”"\'')
-            count = collaborator_match.groupdict().get('count')
+            groups = collaborator_match.groupdict()
+            count = groups.get('count') or groups.get('before_closest')
             limit = (int(count) if count.isdigit() else _NUMBER_WORDS[count.lower()]) if count else 10
             return _collaborator_answer(name, limit=min(limit, 10))
 

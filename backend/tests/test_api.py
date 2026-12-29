@@ -988,6 +988,10 @@ class IntelligenceAPI(TestCase):
         self.assertEqual(full['status'], 'answered', full)
         self.assertEqual(len(full['calculations'][0]['result']['collaborators']), 7)
         for question in ('Top 5 coauthors of New Researcher',
+                         '5 closest coauthors of New Researcher',
+                         'Five closest coauthors of New Researcher',
+                         'The top 5 coauthors of New Researcher',
+                         'Who are the 5 closest coauthors of New Researcher?',
                          'Closest five coauthors of New Researcher'):
             with self.subTest(question=question):
                 five = self.ask(question)
