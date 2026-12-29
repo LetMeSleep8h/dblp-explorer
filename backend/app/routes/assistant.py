@@ -150,6 +150,7 @@ _RANKING_NUMBER_WORD = re.compile(
     rf'({"|".join(_NUMBER_WORDS)})\s+(?:most\s+(?:prolific|productive)\s+|largest\s+|biggest\s+|top\s+)?'
     r'(?:venues?|journals?|authors?|researchers?)\b'
     rf'|^\s*({"|".join(_NUMBER_WORDS)})\s+(?:most\s+(?:prolific|productive)\s+(?:authors?|researchers?)'
+    r'|(?:venues?|journals?|authors?|researchers?)\s+with\s+the\s+most\s+(?:papers|publications)'
     r'|(?:largest|biggest)\s+(?:venues?|journals?)|top\s+(?:venues?|journals?|authors?|researchers?))\b', re.I)
 
 

@@ -704,6 +704,9 @@ class IntelligenceAPI(TestCase):
 
     def test_assistant_understands_number_words_in_rankings(self):
         for question, digits in (('Top five venues', 'Top 5 venues'), ('Top three authors', 'Top 3 authors'),
+                                 ('Five venues with the most papers', '5 venues with the most papers'),
+                                 ('Three researchers with the most papers', '3 researchers with the most papers'),
+                                 ('Two authors with the most publications', '2 authors with the most publications'),
                                  ('Top ten venues', 'Top 10 venues'), ('Top one venue', 'Top 1 venue')):
             with self.subTest(question=question):
                 answer = self.ask(question)
