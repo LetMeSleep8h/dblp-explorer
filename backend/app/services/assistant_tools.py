@@ -409,25 +409,39 @@ def coauthor_count(author_id: int) -> Evidence:
                     {'author_id': author_id, 'qualification': AUTHOR_IDENTITY_NOTE})
 
 
-def author_collaborators(author_id: int, limit: int = 10) -> Evidence:
+def author_collaborators(author_id: int, limit: int = 10, *,
+                         year_from: int | None = None, year_to: int | None = None) -> Evidence:
     """Rank collaborators by distinct shared DBLP publication records."""
+    if year_from is not None and year_to is not None and year_from > year_to:
+        raise ValueError('The starting year must not exceed the ending year')
     limit = min(max(int(limit), 1), 10)
     require_fields('publication_authors', {'publication_id', 'author_id'})
     require_fields('publications', {'publication_id'})
     require_fields('authors', {'author_id', 'name'})
+    filters = {'author_ids': [author_id], 'limit': limit, 'qualification': AUTHOR_IDENTITY_NOTE}
+    where = 'WHERE pa.author_id=? AND co.name IS NOT NULL'
+    params = [author_id]
+    if year_from is not None or year_to is not None:
+        require_fields('publications', {'year'})
+    if year_from is not None:
+        where += ' AND p.year >= ?'
+        params.append(year_from)
+        filters['year_from_inclusive'] = year_from
+    if year_to is not None:
+        where += ' AND p.year <= ?'
+        params.append(year_to)
+        filters['year_to_inclusive'] = year_to
     rows = _select(
         'SELECT co.author_id, co.name, count(DISTINCT p.publication_id) AS shared_publications '
         'FROM publication_authors pa '
         'JOIN publication_authors pb ON pb.publication_id=pa.publication_id AND pb.author_id<>pa.author_id '
         'JOIN publications p ON p.publication_id=pa.publication_id '
         'JOIN authors co ON co.author_id=pb.author_id '
-        'WHERE pa.author_id=? AND co.name IS NOT NULL '
-        'GROUP BY co.author_id, co.name ORDER BY shared_publications DESC, co.author_id LIMIT ?',
-        (author_id, limit))
+        + where + ' GROUP BY co.author_id, co.name ORDER BY shared_publications DESC, co.author_id LIMIT ?',
+        (*params, limit))
     return Evidence('collaborators', {'collaborators': rows},
                     'Distinct DBLP publication records shared by each collaborator and the resolved author ID',
-                    {'author_ids': [author_id], 'limit': limit,
-                     'qualification': AUTHOR_IDENTITY_NOTE})
+                    filters)
 
 
 def exact_title(title: str) -> list[Evidence]:

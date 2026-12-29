@@ -378,7 +378,8 @@ def _most_papers_year_answer(subject: tools.Evidence | None, year_from: int | No
 
 
 def _collaborator_answer(name: str, *, count_only: bool = False,
-                         limit: int = 10) -> AssistantQueryResponse:
+                         limit: int = 10, year_from: int | None = None,
+                         year_to: int | None = None) -> AssistantQueryResponse:
     found, error = _resolve('author', name)
     if error:
         return error
@@ -388,13 +389,15 @@ def _collaborator_answer(name: str, *, count_only: bool = False,
         count = _counted(int(evidence.row['coauthor_count']), 'distinct coauthor')
         return _answer('answered', f"{author.row['name']} has {count} in DBLP. Author names may group homonyms.",
                        sources=[_source(author)], calculations=[_calculation(evidence)])
-    evidence = tools.author_collaborators(int(author.row['author_id']), limit)
+    interval = _year_phrase(year_from, year_to)
+    evidence = tools.author_collaborators(int(author.row['author_id']), limit,
+                                          year_from=year_from, year_to=year_to)
     rows = evidence.row['collaborators']
     if not rows:
         return _answer('answered',
-                       f"No shared DBLP publication records were found for {author.row['name']} and other resolved author records.",
+                       f"No shared DBLP publication records were found for {author.row['name']} and other resolved author records{interval}.",
                        sources=[_source(author)], calculations=[_calculation(evidence)])
-    lines = [f"Authors with the most shared DBLP publication records with {author.row['name']}:"]
+    lines = [f"Authors with the most shared DBLP publication records with {author.row['name']}{interval}:"]
     for i, row in enumerate(rows, 1):
         count = int(row['shared_publications'])
         lines.append(f"{i}. {row['name']} — {count:,} shared publication{'' if count == 1 else 's'}")
@@ -856,15 +859,16 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             r'^\s*(?:who\s+(?:has\s+)?(?:coauthored|collaborated|worked)\s+with\s+|'
             r'(?:(?:who\s+are|show(?:\s+me)?|list)\s+(?:the\s+)?)?'
             r'(?:(?:top|closest)(?:\s+(?P<count>[1-9]\d{0,2}|' + '|'.join(_NUMBER_WORDS) + r'))?\s+)?'
-            r'(?:co-?authors|collaborators)\s+of\s+)(?P<author>.+?)[?!.]*\s*$', q, re.I)
+            r'(?:co-?authors|collaborators)\s+of\s+)(?P<author>.+?)' + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
         if not collaborator_match:
             collaborator_match = re.search(
-                r'^\s*who\s+did\s+(?P<author>.+?)\s+write\s+with[?!.]*\s*$', q, re.I)
+                r'^\s*who\s+did\s+(?P<author>.+?)\s+write\s+with' + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
         if collaborator_match:
             name = collaborator_match.group('author').strip().strip('“”"\'')
             count = collaborator_match.groupdict().get('count')
             limit = (int(count) if count.isdigit() else _NUMBER_WORDS[count.lower()]) if count else 10
-            return _collaborator_answer(name, limit=min(limit, 10))
+            start, end = _year_bounds(q[collaborator_match.end('author'):])
+            return _collaborator_answer(name, limit=min(limit, 10), year_from=start, year_to=end)
 
         compare_match = re.search(r'^\s*compare\s+(?:(authors?|researchers?|venues?)\s+)?(.+?)\s+(?:vs\.?|and)\s+(.+?)(?:\s+from\s+(19\d{2}|20\d{2})\s+(?:to|through)\s+(19\d{2}|20\d{2}))?[?!.]*\s*$', q, re.I)
         kind = None

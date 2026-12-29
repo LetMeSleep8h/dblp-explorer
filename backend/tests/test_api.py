@@ -1042,6 +1042,24 @@ class IntelligenceAPI(TestCase):
                 self.assertEqual(five['calculations'][0]['result']['collaborators'],
                                  full['calculations'][0]['result']['collaborators'][:5])
 
+    def test_coauthors_by_year(self):
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.execute("UPDATE authors SET name='Example Author' WHERE author_id=1")
+            db.execute('INSERT INTO publication_authors VALUES (4, 3), (8, 3)')
+        for period, label, counts in (
+            ('', '', [(2, 2), (3, 2)]),
+            (f' since {self.start}', f'from {self.start} onward', [(2, 1), (3, 1)]),
+            (f' in {self.end}', f'in {self.end}', [(3, 1)]),
+            (f' from {self.start - 1} to {self.start}', f'from {self.start - 1} to {self.start}', [(2, 2)]),
+            (' in 1990', 'in 1990', []),
+        ):
+            with self.subTest(period=period):
+                answer = self.ask(f'Coauthors of Example Author{period}?')
+                self.assertEqual(answer['status'], 'answered', answer)
+                self.assertIn(label, answer['answer'])
+                rows = answer['calculations'][0]['result']['collaborators']
+                self.assertEqual([(r['author_id'], r['shared_publications']) for r in rows], counts)
+
     def test_assistant_counts_distinct_coauthors_beyond_ranking_limit(self):
         with duckdb.connect(str(self.use_fixture_copy())) as db:
             # Author 1 already shares paper 4 with author 3. Add a second shared
