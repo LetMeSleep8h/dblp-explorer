@@ -1340,6 +1340,25 @@ class IntelligenceAPI(TestCase):
                                  [f'{i}. Paper {n} ({2000 + n // 2})' for i, n in enumerate(expected, 1)])
         self.assertEqual(self.ask('Newest papers in Atlantis')['status'], 'not_found')
 
+    def test_newest_venue_papers_filter_only_the_trailing_period(self):
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.execute("UPDATE venues SET name='2005 Workshop' WHERE venue_id=1")
+        for period, label, ids in (
+            ('', '', [4, 3, 2, 1]),
+            (' in 2000', 'in 2000', [1]),
+            (' before 2001', 'through 2000', [1]),
+            (f' from {self.start} to {self.end}', f'from {self.start} to {self.end}', [4, 3]),
+        ):
+            with self.subTest(period=period):
+                answer = self.ask(f'Newest papers in 2005 Workshop{period}?')
+                self.assertEqual(answer['status'], 'answered', answer)
+                self.assertIn('2005 Workshop' + (f' {label}' if label else ','), answer['answer'])
+                self.assertEqual([r['href'] for r in answer['sources']],
+                                 ['/venues/1', *(f'/papers/{n}' for n in ids)])
+        empty = self.ask('Latest papers in 2005 Workshop before 2000')
+        self.assertEqual(empty['status'], 'insufficient_evidence')
+        self.assertIn('through 1999', empty['answer'])
+
     def test_assistant_has_no_newest_papers_in_empty_venue(self):
         answer = self.ask('Latest papers in Empty Venue')
         self.assertEqual(answer['status'], 'insufficient_evidence', answer)
