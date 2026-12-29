@@ -745,6 +745,32 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             venues, error = _resolve('venue', papers_in_match.group(1).strip('"“” '))
             return error or _newest_papers_answer(venues[0])
 
+        oldest_match = re.fullmatch(
+            r'(?:(?:what (?:is|are)|show|list)\s+)?(?:the\s+)?(?:first|oldest)\s+'
+            r'(?:paper|publication)(s)?\s+by\s+(.+?)[?!.]*', q, re.I)
+        if oldest_match:
+            authors, error = _resolve('author', oldest_match.group(2).strip('"“” '))
+            if error:
+                return error
+            author = authors[0]
+            first_year_only = not oldest_match.group(1)
+            evidence = tools.oldest_author_publications(int(author.row['author_id']), first_year_only=first_year_only)
+            papers = evidence.row['publications']
+            if not papers:
+                return _answer('insufficient_evidence',
+                               f"No dated DBLP publication record was found for {author.row['name']}.",
+                               sources=[_source(author)], calculations=[_calculation(evidence)],
+                               code='no_dated_author_publications')
+            label = 'Papers in the earliest recorded year' if first_year_only else 'Oldest DBLP papers'
+            lines = [f"{label} by {author.row['name']}, up to ten (records without a year are excluded):"]
+            sources = [_source(author)]
+            for i, paper in enumerate(papers, 1):
+                source = _source(tools.Evidence('paper', paper))
+                sources.append(source)
+                lines.append(f"{i}. {source['title']} ({paper['year']})")
+            lines.append('DBLP stores the year, not the order within it. Author names may group homonyms.')
+            return _answer('answered', '\n'.join(lines), sources=sources, calculations=[_calculation(evidence)])
+
         papers_by_match = re.search(
             r"^\s*(?:(?:what\s+(?:is|are)|what['’]s|tell\s+me|show(?:\s+me)?|list|find)\s+)?(?:the\s+)?"
             r"(?:last|latest|newest|(?:most\s+)?recent)\s+(?:paper|publication)(?P<list>s)?"

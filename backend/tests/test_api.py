@@ -1362,6 +1362,26 @@ class IntelligenceAPI(TestCase):
                         self.assertEqual(answer[field], expected[field], question)
         self.assertEqual(self.ask('What is the newest paper?')['limitation_code'], 'no_supported_route')
 
+    def test_first_and_oldest_papers(self):
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.executemany("INSERT INTO publications VALUES (?, ?, 1, 'article', ?, ?)",
+                           [(n, 1980 + n // 2, f'Early Paper {n}', f'conf/test/p{n}') for n in range(20, 32)])
+            db.executemany('INSERT INTO publication_authors VALUES (?, 3)', [(n,) for n in (*range(20, 32), 20, 8)])
+            db.execute("INSERT INTO authors VALUES (20, 'Undated Only')")
+            db.execute('INSERT INTO publication_authors VALUES (8, 20)')
+
+        for wording, ids in (('First paper', [20, 21]), ('Oldest papers', range(20, 30))):
+            with self.subTest(wording=wording):
+                answer = self.ask(f'{wording} by New Researcher?')
+                self.assertEqual(answer['status'], 'answered', answer)
+                self.assertIn('without a year', answer['answer'])
+                self.assertEqual([s['href'] for s in answer['sources']],
+                                 ['/authors/3', *(f'/papers/{n}' for n in ids)])
+                for n in ids:
+                    self.assertIn(f'Early Paper {n} ({1980 + n // 2})', answer['answer'])
+        self.assertEqual(self.ask('First paper by Undated Only')['status'], 'insufficient_evidence')
+        self.assertEqual(self.ask('Oldest papers by Unknown Author')['status'], 'not_found')
+
     def test_assistant_does_not_list_undated_papers_as_the_newest(self):
         with duckdb.connect(str(self.use_fixture_copy())) as db:
             db.execute("INSERT INTO authors VALUES (20, 'Undated Only')")

@@ -527,6 +527,22 @@ def planned_database_query(plan: dict[str, Any]) -> Evidence:
     )
 
 
+def oldest_author_publications(author_id: int, *, first_year_only: bool = False) -> Evidence:
+    """Return up to ten dated papers, preserving ties within the earliest year."""
+    require_fields('publication_authors', {'publication_id', 'author_id'})
+    require_fields('publications', {'publication_id', 'db_key', 'title', 'year'})
+    earliest = 'QUALIFY p.year = min(p.year) OVER () ' if first_year_only else ''
+    rows = _select(
+        'SELECT DISTINCT p.publication_id, p.db_key, p.title, p.year '
+        'FROM publication_authors pa JOIN publications p ON p.publication_id=pa.publication_id '
+        'WHERE pa.author_id=? AND p.year IS NOT NULL ' + earliest +
+        'ORDER BY p.year, p.publication_id LIMIT 10', (author_id,))
+    return Evidence('oldest_author_publications', {'publications': rows},
+                    'Dated records for the exact author ID in ascending year and publication ID order',
+                    {'author_ids': [author_id], 'year_nulls': 'excluded', 'first_year_only': first_year_only,
+                     'limit': 10, 'qualification': AUTHOR_IDENTITY_NOTE})
+
+
 def latest_author_publications(author_id: int, limit: int = 10) -> Evidence:
     """Return all top-year papers for an exact author ID (year is not a date)."""
     limit = min(max(int(limit), 1), 10)
