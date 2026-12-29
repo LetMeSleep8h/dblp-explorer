@@ -541,6 +541,19 @@ def latest_author_publications(author_id: int, limit: int = 10) -> Evidence:
         {'author_id': author_id, 'year_nulls': 'excluded', 'tie_limit': limit})
 
 
+def newest_venue_publications(venue_id: int, limit: int = 10) -> Evidence:
+    """List the newest dated papers of an exact venue ID over all years."""
+    limit = min(max(int(limit), 1), 10)
+    require_fields('publications', {'publication_id', 'db_key', 'title', 'year', 'venue_id'})
+    rows = _select(
+        'SELECT publication_id, db_key, title, year FROM publications '
+        'WHERE venue_id=? AND year IS NOT NULL '
+        'ORDER BY year DESC, publication_id LIMIT ?', (venue_id, limit))
+    return Evidence('newest_venue_publications', {'publications': rows},
+                    'Dated records for the exact venue ID, newest stored year first; publication ID breaks ties',
+                    {'venue_id': venue_id, 'year_nulls': 'excluded', 'limit': limit})
+
+
 def newest_author_publications(author_id: int, limit: int = 10) -> Evidence:
     """List the newest dated papers of an exact author ID over all years."""
     limit = min(max(int(limit), 1), 10)

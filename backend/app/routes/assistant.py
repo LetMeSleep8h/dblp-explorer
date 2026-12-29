@@ -398,20 +398,27 @@ def _collaborator_answer(name: str, *, count_only: bool = False,
     return _answer('answered', '\n'.join(lines), sources=sources, calculations=[_calculation(evidence)])
 
 
-def _newest_papers_answer(author: tools.Evidence) -> AssistantQueryResponse:
-    evidence = tools.newest_author_publications(int(author.row['author_id']))
+def _newest_papers_answer(subject: tools.Evidence) -> AssistantQueryResponse:
+    if subject.kind == 'venue':
+        evidence = tools.newest_venue_publications(int(subject.row['venue_id']))
+        preposition = 'in'
+    else:
+        evidence = tools.newest_author_publications(int(subject.row['author_id']))
+        preposition = 'by'
     papers = evidence.row['publications']
     if not papers:
         return _answer('insufficient_evidence',
-                       f"No dated DBLP publication record was found for {author.row['name']}, so the newest papers cannot be listed.",
-                       sources=[_source(author)], calculations=[_calculation(evidence)],
-                       code='no_dated_author_publications')
+                       f"No dated DBLP publication record was found for {subject.row['name']}, so the newest papers cannot be listed.",
+                       sources=[_source(subject)], calculations=[_calculation(evidence)],
+                       code=f'no_dated_{subject.kind}_publications')
     sources = [_source(tools.Evidence('paper', paper)) for paper in papers]
-    lines = [f"Newest DBLP papers by {author.row['name']}, up to {evidence.filters['limit']} (records without a year are excluded):"]
+    lines = [f"Newest DBLP papers {preposition} {subject.row['name']}, up to {evidence.filters['limit']} (records without a year are excluded):"]
     lines.extend(f"{i}. {source['title']} ({paper['year']})"
                  for i, (source, paper) in enumerate(zip(sources, papers), 1))
-    lines.append('DBLP stores the year, not the order of publications within that year. Author names may group homonyms.')
-    return _answer('answered', '\n'.join(lines), sources=[_source(author), *sources],
+    lines.append('DBLP stores the year, not the order of publications within that year.')
+    if subject.kind == 'author':
+        lines[-1] += ' Author names may group homonyms.'
+    return _answer('answered', '\n'.join(lines), sources=[_source(subject), *sources],
                    calculations=[_calculation(evidence)])
 
 
@@ -708,6 +715,13 @@ def _execute_query_uncached(req: AssistantQueryRequest):
                                sources=[_source(item) for item in found[:10]], code='duplicate_exact_title')
             source = _source(found[0])
             return _answer('answered', f"Found the DBLP record: {source['title']}.", sources=[source])
+
+        papers_in_match = re.fullmatch(
+            r'(?:(?:what are|show(?: me)?|list|find)\s+)?(?:the\s+)?'
+            r'(?:latest|newest)\s+(?:papers|publications)\s+in\s+(.+?)[?!.]*', q, re.I)
+        if papers_in_match:
+            venues, error = _resolve('venue', papers_in_match.group(1).strip('"“” '))
+            return error or _newest_papers_answer(venues[0])
 
         papers_by_match = re.search(
             r"^\s*(?:(?:what\s+(?:is|are)|what['’]s|tell\s+me|show(?:\s+me)?|list|find)\s+)?(?:the\s+)?"

@@ -1191,6 +1191,28 @@ class IntelligenceAPI(TestCase):
                 for field in ('status', 'answer', 'sources', 'calculations'):
                     self.assertEqual(answer[field], expected[field], question)
 
+    def test_assistant_lists_the_newest_papers_in_a_venue(self):
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.executemany("INSERT INTO publications VALUES (?, ?, 3, 'article', ?, ?)",
+                           [(n, 2000 + n // 2, f'Paper {n}', f'conf/test/p{n}') for n in range(20, 32)])
+            db.execute("INSERT INTO publications VALUES (32, NULL, 3, 'article', 'Undated', 'conf/test/p32')")
+
+        for question in ('Newest papers in Empty Venue', 'Latest papers in Empty Venue?'):
+            with self.subTest(question=question):
+                answer = self.ask(question)
+                self.assertEqual(answer['status'], 'answered', answer)
+                expected = [30, 31, 28, 29, 26, 27, 24, 25, 22, 23]
+                self.assertEqual([s['href'] for s in answer['sources']],
+                                 ['/venues/3', *(f'/papers/{n}' for n in expected)])
+                self.assertEqual(answer['answer'].splitlines()[1:-1],
+                                 [f'{i}. Paper {n} ({2000 + n // 2})' for i, n in enumerate(expected, 1)])
+        self.assertEqual(self.ask('Newest papers in Atlantis')['status'], 'not_found')
+
+    def test_assistant_has_no_newest_papers_in_empty_venue(self):
+        answer = self.ask('Latest papers in Empty Venue')
+        self.assertEqual(answer['status'], 'insufficient_evidence', answer)
+        self.assertEqual(answer['sources'][0]['href'], '/venues/3')
+
     def test_assistant_finds_the_newest_paper_in_either_word_order(self):
         with duckdb.connect(str(self.use_fixture_copy())) as db:
             db.execute("INSERT INTO authors VALUES (20, 'Two Papers'), (21, 'Undated Only')")
