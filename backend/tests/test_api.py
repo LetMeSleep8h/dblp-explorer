@@ -640,6 +640,20 @@ class IntelligenceAPI(TestCase):
                 self.assertEqual([s['kind'] for s in answer['sources']], [kind])
         self.assertEqual(self.ask('Papers per year in Atlantis')['status'], 'not_found')
 
+    def test_peak_year_alternative_word_orders(self):
+        for question, reference in (
+            ('In which year were the most papers published', 'Which year had the most papers'),
+            ('Which year did Test Journal publish most papers', 'Which year did Test Journal publish the most papers'),
+        ):
+            for period in ('', ' before 2005'):
+                with self.subTest(question=question, period=period):
+                    expected = self.ask(reference + period + '?')
+                    answer = self.ask(question + period + '?')
+                    self.assertEqual(answer['status'], 'answered', answer)
+                    self.assertEqual(answer['answer'], expected['answer'])
+                    self.assertEqual(answer['sources'], expected['sources'])
+                    self.assertEqual(answer['calculations'], expected['calculations'])
+
     def test_assistant_answers_which_year_had_the_most_papers(self):
         answer = self.ask('Which year had the most papers?')
         self.assertEqual(answer['status'], 'answered', answer)

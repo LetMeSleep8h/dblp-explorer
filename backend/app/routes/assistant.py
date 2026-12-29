@@ -682,8 +682,10 @@ def _execute_query_uncached(req: AssistantQueryRequest):
                            calculations=[_calculation(evidence)])
 
         most_year = re.fullmatch(
-            r'\s*(?:in\s+|during\s+)?(?:which|what)\s+year\s+(?:did\s+(?P<subject>.+?)\s+(?:publish|have)\s+'
-            r'|(?:had|has|saw|has\s+seen)\s+)the\s+most\s+(?:papers?|publications?)'
+            r'\s*(?:in\s+|during\s+)?(?:which|what)\s+year\s+'
+            r'(?:(?:did\s+(?P<subject>.+?)\s+(?:publish|have)|had|has|saw|has\s+seen)\s+'
+            r'(?:the\s+)?most\s+(?:papers?|publications?)'
+            r'|were\s+the\s+most\s+(?:papers|publications)\s+published)'
             + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
         if most_year:
             subject = None
